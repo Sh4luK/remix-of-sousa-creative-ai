@@ -237,7 +237,7 @@ export default function NewGeneration() {
     if (!pick) return;
     setLoading(true); setResult(null);
 
-    let brandPrimaryColor = "", brandSecondaryColor = "", brandSignature = "", brandName = "", brandLogoUrl = "";
+    let brandPrimaryColor = "", brandSecondaryColor = "", brandSignature = "", brandName = "";
     try {
       const brandRaw = localStorage.getItem("pj-midia-brand");
       if (brandRaw) {
@@ -246,25 +246,17 @@ export default function NewGeneration() {
         brandSecondaryColor = brand.colors?.[1] ?? "";
         brandSignature = brand.signature ?? "";
         brandName = brand.name ?? "";
-        brandLogoUrl = brand.logoUrl ?? "";
       }
     } catch { /* defaults */ }
 
-    // ── Obtém imagem do produto ──────────────────────────────
-    let productImageBase64: string | undefined;
-    if (pick.kind === "upload") {
-      productImageBase64 = pick.base64;
-    } else {
-      const imgUrl = getPickImageUrl(pick);
-      if (imgUrl) {
-        try {
-          const resp = await fetch(imgUrl, { signal: AbortSignal.timeout(10000) });
-          const blob = await resp.blob();
-          const file = new File([blob], "product", { type: blob.type || "image/jpeg" });
-          productImageBase64 = await compressImage(file);
-        } catch { /* não-crítico */ }
-      }
-    }
+    // ── Foto do produto: upload vai em base64; catálogo/OFF o backend busca ──
+    // (fetch no navegador esbarraria em CORS do R2 e na CSP connect-src).
+    const productImageRef: Record<string, string | number> =
+      pick.kind === "upload" ? { productImage: pick.base64 }
+      : pick.kind === "saved" ? { productId: Number(pick.id) }
+      : pick.kind === "off" && pick.imageUrl ? { offImageUrl: pick.imageUrl }
+      : {};
+    const hasReferencePhoto = pick.kind === "upload" || !!getPickImageUrl(pick);
 
     // ── Background-save do produto OFF ───────────────────────
     if (pick.kind === "off") {
@@ -299,7 +291,7 @@ export default function NewGeneration() {
       applyLogo: true,
       applyPromoBand: styleId === "promocional-popular" || styleId === "atacarejo-forte",
       applyUrgency: styleId === "promocional-popular",
-      productImageBase64,
+      hasReferencePhoto,
     };
 
     const prompt = buildPrompt(input);
@@ -314,18 +306,8 @@ export default function NewGeneration() {
         category: input.category,
         style: styleId,
         format: formatId,
+        ...productImageRef,
       };
-      if (productImageBase64) body.productImage = productImageBase64;
-
-      try {
-        const logoResp = await fetch(brandLogoUrl || "/logo-pj-midia.png");
-        const logoBlob = await logoResp.blob();
-        body.logoImage = await new Promise<string>((res) => {
-          const r = new FileReader();
-          r.onload = () => res(r.result as string);
-          r.readAsDataURL(logoBlob);
-        });
-      } catch { /* logo opcional */ }
 
       const data = await api.post<{ imageUrl: string; generation: GeneratedImage }>("/generations/", body);
       if (!data?.imageUrl) throw new Error("A IA não retornou uma imagem.");

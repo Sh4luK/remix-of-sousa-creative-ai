@@ -26,7 +26,7 @@ docker compose exec api python manage.py createsuperuser
 
 ## Architecture
 
-**Frontend:** React 18 + Vite + TypeScript + Tailwind + shadcn/ui (mínimo: accordion, button, input, label, textarea, sonner). **Backend:** Django 5 + DRF + dj-rest-auth/allauth (JWT), Postgres (Supabase via Session Pooler), storage em disco (`MEDIA_ROOT`). Geração de imagem via Stability AI (Stable Image: `core` para text-to-image, `sd3.5-large` para image-to-image). **Geração exige login** (sem modo anônimo).
+**Frontend:** React 18 + Vite + TypeScript + Tailwind + shadcn/ui (mínimo: accordion, button, input, label, textarea, sonner). **Backend:** Django 5 + DRF + dj-rest-auth/allauth (JWT), Postgres (Supabase via Session Pooler), storage Cloudflare R2 (disco local sem R2). Geração de imagem via Stability AI (Stable Image: `core` para text-to-image, `sd3.5-large` para image-to-image). **Geração exige login** (sem modo anônimo).
 
 ### Camada de dados (frontend)
 
@@ -49,9 +49,9 @@ Segurança de auth:
 
 ### Image generation flow
 
-1. `NewGeneration.tsx` — wizard de 3 passos (produto → preço → estilo). Monta `GenerationInput` e chama `buildPrompt()`.
+1. `NewGeneration.tsx` (página única; não há módulo `features/`) — wizard de 3 passos (produto → preço → estilo). Monta `GenerationInput` e chama `buildPrompt()`.
 2. `src/lib/promptEngine.ts` — transforma `GenerationInput` num prompt estruturado em inglês. **`buildPrompt()` roda no cliente** (não foi portado pro Python). Exporta também `PRESETS`, `FORMATS`, `STYLES`, `CATEGORIES`, `BACKGROUNDS`, `SEALS`.
-3. `useGeneration.ts` chama `api.post("/generations/", body)` com `prompt`, `width/height`, `productName/category/style/format` e, se houver, `productImage` (base64). O corpo é validado por `GenerationCreateSerializer` (tamanhos, categoria em `apps/products/categories.py`, espelho de `CATEGORIES`) **antes** de consumir cota.
+3. `NewGeneration.tsx` chama `api.post("/generations/", body)` com `prompt`, `width/height`, `productName/category/style/format` e a foto do produto: `productImage` (base64, upload) **ou** `productId` (catálogo: backend lê do storage) **ou** `offImageUrl` (backend baixa, só `https` em `images|static.openfoodfacts.org`, sem redirect). O navegador nunca busca a foto (CORS do R2 / CSP `connect-src`). O corpo é validado por `GenerationCreateSerializer` (tamanhos, categoria em `apps/products/categories.py`, espelho de `CATEGORIES`) **antes** de consumir cota.
 4. Backend `POST /api/generations/` (`backend/apps/generations/`): `IsAuthenticated` → `usage.consume()` (quota atômica 10/24h, `select_for_update`) → valida imagens por magic bytes + Pillow → `services.generate()` chama Stability (multipart; `aspect_ratio` derivado de width/height; trata 429/402/403 e `finish-reason: CONTENT_FILTERED`) → salva webp no `ImageField` → cria `Generation` → retorna `{imageUrl, generation}`. A `imageUrl` aponta para `/api/generations/<id>/image/`.
 5. `authedImageUrl()` busca o blob protegido e exibe.
 
@@ -78,7 +78,6 @@ Serializers emitem **camelCase** (via `to_representation` / `source=`). `Generat
 - **Logo da marca não é injetado** na imagem (adiado): Stability i2i aceita 1 imagem só; exigiria compositing Pillow pós-geração. O front não envia mais `logoImage`.
 - Quota é consumida antes da chamada Stability e **devolvida** (`usage.refund`) se ela falhar.
 - Chamada à Stability é síncrona (gunicorn `gthread` 3×4, Caddy `read_timeout 150s`; a view fecha a conexão do DB antes da espera). Fila assíncrona (Celery/RQ) continua pendente.
-- `@supabase/supabase-js` ficou órfão no `package.json`.
 
 # Diretrizes de Comportamento e Desenvolvimento (Claude Code)
 

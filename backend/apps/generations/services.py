@@ -6,7 +6,9 @@ import requests
 from django.conf import settings
 from django.utils.dateparse import parse_datetime
 
-from apps.common.images import MAX_UPLOAD_BYTES, sanitize_image
+from apps.common.images import MAX_UPLOAD_BYTES, InvalidImage, sanitize_image
+from apps.products.models import Product
+from apps.products.services import fetch_off_image
 
 NEGATIVE_PROMPT = (
     "blurry, low quality, distorted text, misspelled text, watermark, "
@@ -53,6 +55,37 @@ def parse_cursor(raw: str | None) -> tuple[datetime, int] | None:
     if created_at is None:
         return None
     return created_at, pk
+
+
+def resolve_base_image(user, *, data_url: str, product_id: int | None, off_image_url: str) -> bytes | None:
+    """Foto do produto para image-to-image, sanitizada. Precedência: upload base64 >
+    produto do catálogo do usuário > URL do Open Food Facts.
+
+    Upload inválido levanta ValueError (erro do usuário). Foto de catálogo/OFF que
+    falhar vira None: a geração segue em text-to-image, como antes.
+    """
+    if data_url:
+        return decode_data_url_image(data_url)
+
+    raw: bytes | None = None
+    if product_id is not None:
+        product = Product.objects.filter(user=user, pk=product_id).first()
+        if product is None:
+            raise ValueError("Produto não encontrado.")
+        if product.image:
+            with product.image.open("rb") as fh:
+                raw = fh.read()
+        elif product.off_image_url:
+            raw = fetch_off_image(product.off_image_url)
+    elif off_image_url:
+        raw = fetch_off_image(off_image_url)
+
+    if raw is None:
+        return None
+    try:
+        return sanitize_image(raw)
+    except InvalidImage:
+        return None
 
 
 def pick_aspect_ratio(width: int, height: int) -> str:

@@ -148,7 +148,7 @@ def consume(user) -> bool:
 | DELETE | `/api/products/<id>/` | — | 204 |
 | GET | `/api/products/search-off/?q=&limit=` | — | `OFFProduct[]` |
 | GET | `/api/generations/?cursor=&limit=&favorite=&q=` | — | `GeneratedImage[]` (cursor = `<createdAt>\|<id>` do último item; `favorite=1`; `q` busca em productName) |
-| POST | `/api/generations/` | `{prompt, width, height, productName, category, style, format, productImage?}` (validado antes de gastar cota; erro 400 `{error}`) | `{imageUrl, generation}` |
+| POST | `/api/generations/` | `{prompt, width, height, productName, category, style, format, productImage? \| productId? \| offImageUrl?}` (validado antes de gastar cota; erro 400 `{error}`) | `{imageUrl, generation}` |
 | PATCH | `/api/generations/<id>/` | `{favorite}` | `GeneratedImage` |
 | DELETE | `/api/generations/<id>/` | — | 204 |
 | GET | `/api/generations/<id>/image/` | (Bearer) | bytes webp (a `imageUrl`) |

@@ -49,12 +49,15 @@ class GenerationListCreateView(generics.ListCreateAPIView):
         data = payload.validated_data
 
         # Validações baratas antes de gastar cota.
-        base_image = None
-        if data["productImage"]:
-            try:
-                base_image = services.decode_data_url_image(data["productImage"])
-            except ValueError as exc:
-                return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            base_image = services.resolve_base_image(
+                request.user,
+                data_url=data["productImage"],
+                product_id=data["productId"],
+                off_image_url=data["offImageUrl"],
+            )
+        except ValueError as exc:
+            return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
         if not usage.consume(request.user):
             return Response(

@@ -20,6 +20,9 @@ class GenerationCreateSerializer(serializers.Serializer):
     style = serializers.CharField(max_length=40, required=False, allow_blank=True, default="")
     format = serializers.CharField(max_length=20, required=False, allow_blank=True, default="")
     productImage = serializers.CharField(required=False, allow_blank=True, default="")
+    # Alternativas ao base64: o backend busca a foto (sem CORS/CSP no navegador).
+    productId = serializers.IntegerField(required=False, allow_null=True, default=None)
+    offImageUrl = serializers.URLField(required=False, allow_blank=True, default="", max_length=500)
 
 
 class GenerationSerializer(serializers.ModelSerializer):
