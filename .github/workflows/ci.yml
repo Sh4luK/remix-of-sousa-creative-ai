@@ -39,7 +39,8 @@ jobs:
         working-directory: backend
     services:
       postgres:
-        image: postgres:16-alpine
+        # Espelho oficial no ECR Public: o Docker Hub recusa/limita o auth dos runners.
+        image: public.ecr.aws/docker/library/postgres:16-alpine
         env:
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: pj

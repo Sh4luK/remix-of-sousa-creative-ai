@@ -1,5 +1,6 @@
 # --- Estágio Base (Desenvolvimento & Construção) ---
-FROM node:20-alpine AS base
+# Imagens oficiais via espelho ECR Public (sem rate limit/auth do Docker Hub).
+FROM public.ecr.aws/docker/library/node:20-alpine AS base
 
 WORKDIR /app
 
@@ -32,7 +33,7 @@ RUN npm run build
 
 
 # --- Estágio de Produção: Caddy (TLS automático + SPA + proxy da API). Ver Caddyfile. ---
-FROM caddy:2-alpine AS production
+FROM public.ecr.aws/docker/library/caddy:2-alpine AS production
 
 COPY Caddyfile /etc/caddy/Caddyfile
 COPY --from=builder /app/dist /srv

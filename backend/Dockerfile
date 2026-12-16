@@ -1,6 +1,7 @@
 # Imagem de produção por padrão (gunicorn, usuário sem privilégios).
 # Dev: docker-compose.yml sobrescreve settings e comando (runserver + bind mount).
-FROM python:3.12-slim
+# Imagens oficiais via espelho ECR Public (sem rate limit/auth do Docker Hub).
+FROM public.ecr.aws/docker/library/python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
