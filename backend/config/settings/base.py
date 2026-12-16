@@ -39,6 +39,7 @@ THIRD_PARTY_APPS = [
 ]
 
 LOCAL_APPS = [
+    "apps.common",
     "apps.accounts",
     "apps.branding",
     "apps.products",
@@ -99,13 +100,53 @@ USE_I18N = True
 USE_TZ = True
 
 STORAGES = {
+    # Privado: imagens geradas (servidas só pela view autenticada).
     "default": {
+        "BACKEND": "django.core.files.storage.FileSystemStorage",
+    },
+    # Público: imagens de produto e logos (ver apps.common.storage.public_storage).
+    "public": {
         "BACKEND": "django.core.files.storage.FileSystemStorage",
     },
     "staticfiles": {
         "BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage",
     },
 }
+
+# --- Cloudflare R2 (S3-compatível). Ligado quando R2_ACCOUNT_ID está definido. ---
+# Dois buckets: o privado nunca tem acesso público; o público é servido por R2_PUBLIC_DOMAIN.
+R2_ACCOUNT_ID = env("R2_ACCOUNT_ID", default="")
+USE_R2 = bool(R2_ACCOUNT_ID)
+if USE_R2:
+    _r2 = {
+        "endpoint_url": f"https://{R2_ACCOUNT_ID}.r2.cloudflarestorage.com",
+        "access_key": env("R2_ACCESS_KEY_ID"),
+        "secret_key": env("R2_SECRET_ACCESS_KEY"),
+        "region_name": "auto",
+        "signature_version": "s3v4",
+        "default_acl": None,  # R2 ignora ACLs; acesso é por bucket
+        "file_overwrite": True,  # nomes são UUID: evita um HEAD por upload
+        "object_parameters": {"CacheControl": "public, max-age=604800"},
+    }
+    STORAGES["default"] = {
+        "BACKEND": "storages.backends.s3.S3Storage",
+        "OPTIONS": {
+            **_r2,
+            "bucket_name": env("R2_PRIVATE_BUCKET"),
+            "querystring_auth": True,
+            "object_parameters": {"CacheControl": "private, max-age=86400"},
+        },
+    }
+    STORAGES["public"] = {
+        "BACKEND": "storages.backends.s3.S3Storage",
+        "OPTIONS": {
+            **_r2,
+            "bucket_name": env("R2_PUBLIC_BUCKET"),
+            "custom_domain": env("R2_PUBLIC_DOMAIN"),  # ex.: media.exemplo.com.br (sem https://)
+            "url_protocol": "https:",
+            "querystring_auth": False,
+        },
+    }
 
 STATIC_URL = "/static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"

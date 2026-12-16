@@ -102,4 +102,6 @@ class GenerationImageView(APIView):
         gen = get_object_or_404(Generation, pk=pk, user=request.user)
         if not gen.image:
             raise Http404
-        return FileResponse(gen.image.open("rb"), content_type="image/webp")
+        response = FileResponse(gen.image.open("rb"), content_type="image/webp")
+        response["Cache-Control"] = "private, max-age=86400"
+        return response

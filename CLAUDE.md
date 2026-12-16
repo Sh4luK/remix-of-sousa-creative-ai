@@ -63,7 +63,7 @@ Tudo no Postgres via Django ORM, **ownership por `get_queryset().filter(user=req
 - `Product` — catálogo do usuário (`name`, `category`, `image`, `off_image_url`, `barcode`, `source`).
 - `UsageQuota` — 1 linha/usuário (`window_start`, `count`) para o rate limit.
 
-Storage: `MEDIA_ROOT` em disco. **Gerações são privadas** (servidas pela view autenticada `GenerationImageView`, só pro dono → 404 pra outro). `product-images`/`brand-logos` são públicas via `/media/` (dev: Django; prod: Caddy). `django-cleanup` apaga o arquivo ao deletar a linha.
+Storage: **Cloudflare R2** quando `R2_ACCOUNT_ID` está definido (django-storages S3), senão `MEDIA_ROOT` em disco (dev/test; `check --deploy` avisa `common.W001`). Dois storages: `default` = bucket **privado** (gerações) e `public` = bucket público com `R2_PUBLIC_DOMAIN` (`Product.image`, `Brand.logo` via `apps.common.storage.public_storage`). Migração de arquivos locais: `manage.py migrate_media_to_r2 [--dry-run]` (idempotente, mantém os nomes). Testes de R2 usam moto (`requirements-dev.txt`). **Gerações são privadas** (servidas pela view autenticada `GenerationImageView`, só pro dono → 404 pra outro). `product-images`/`brand-logos` são públicas via `R2_PUBLIC_DOMAIN` (sem R2: `/media/`, dev: Django; prod: Caddy). `django-cleanup` apaga o arquivo ao deletar a linha.
 
 ### Serializers (contrato com o frontend)
 
