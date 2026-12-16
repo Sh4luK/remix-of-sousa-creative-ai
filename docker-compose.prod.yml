@@ -1,35 +1,37 @@
-# Simulação/deploy de produção: gunicorn + nginx reverse proxy.
-# Subir: docker compose -f docker-compose.prod.yml up --build
-# App em http://localhost (nginx serve o React e faz proxy de /api e /admin).
+# Deploy de produção: Caddy (TLS automático) → gunicorn.
+# Subir:  DOMAIN=app.exemplo.com.br docker compose -f docker-compose.prod.yml up -d --build
+# Local:  DOMAIN=localhost (certificado da CA interna do Caddy; o browser avisa).
+# backend/.env precisa de FRONTEND_URL=https://$DOMAIN, ALLOWED_HOSTS=$DOMAIN,
+# CSRF_TRUSTED_ORIGINS=https://$DOMAIN e os segredos (ver backend/.env.example).
 name: pj-midia-prod
+
+x-api: &api
+  build:
+    context: ./backend
+  image: pj-midia-api:prod
+  env_file:
+    - ./backend/.env
+  environment:
+    - DJANGO_SETTINGS_MODULE=config.settings.prod
+    # 1 proxy (Caddy) à frente: IP real do cliente vem do X-Forwarded-For (throttle).
+    - NUM_PROXIES=1
+  volumes:
+    - media:/app/media
+
 services:
+  # Job único: migrações e tabela de cache rodam uma vez, antes da API (sem corrida entre réplicas).
+  migrate:
+    <<: *api
+    command: sh -c "python manage.py migrate --noinput && python manage.py createcachetable"
+    restart: "no"
+
   api:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
-    image: pj-midia-api:prod
-    container_name: pj-midia-api-prod
-    env_file:
-      - ./backend/.env
-    environment:
-      - DJANGO_SETTINGS_MODULE=config.settings.prod
-      # Em deploy real com TLS na frente, ALLOWED_HOSTS/CORS/CSRF devem apontar
-      # pro domínio público e SECURE_SSL_REDIRECT=True.
-      - SECURE_SSL_REDIRECT=False
-      # 1 proxy (nginx) à frente: IP real do cliente vem do X-Forwarded-For (throttle).
-      - NUM_PROXIES=1
-    volumes:
-      - media:/app/media
+    <<: *api
     expose:
       - "8000"
-    dns:
-      - 8.8.8.8
-      - 8.8.4.4
-    command: >
-      sh -c "python manage.py migrate --noinput &&
-             python manage.py createcachetable &&
-             python manage.py collectstatic --noinput &&
-             gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers 3 --worker-class gthread --threads 4 --timeout 150"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
     restart: unless-stopped
 
   web:
@@ -37,20 +39,27 @@ services:
       context: .
       target: production
       args:
-        # Vazio = mesma origem (nginx faz proxy de /api). Sem CORS.
+        # Vazio = mesma origem (Caddy faz proxy de /api). Sem CORS.
         VITE_API_URL: ""
-        VITE_TURNSTILE_SITE_KEY: ${VITE_TURNSTILE_SITE_KEY:-1x00000000000000000000AA}
+        VITE_TURNSTILE_SITE_KEY: ${VITE_TURNSTILE_SITE_KEY:-}  # obrigatória para o cadastro funcionar
         VITE_GOOGLE_CLIENT_ID: ${VITE_GOOGLE_CLIENT_ID:-}
     image: pj-midia-web:prod
-    container_name: pj-midia-web-prod
+    environment:
+      - DOMAIN=${DOMAIN:-localhost}
     ports:
       - "80:80"
+      - "443:443"
+      - "443:443/udp"
     volumes:
-      - ./nginx.prod.conf:/etc/nginx/conf.d/default.conf:ro
       - media:/var/www/media:ro
+      - caddy_data:/data      # certificados e chaves ACME: não apagar
+      - caddy_config:/config
     depends_on:
-      - api
+      api:
+        condition: service_healthy
     restart: unless-stopped
 
 volumes:
   media:
+  caddy_data:
+  caddy_config:

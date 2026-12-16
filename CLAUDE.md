@@ -18,7 +18,7 @@ npm run test:watch   # Vitest (watch mode)
 Stack completo via Docker:
 ```bash
 docker compose up                              # dev: api (8000) + web/Vite (5173)
-docker compose -f docker-compose.prod.yml up --build   # prod: gunicorn + nginx em http://localhost
+DOMAIN=localhost docker compose -f docker-compose.prod.yml up --build   # prod: Caddy (TLS) + gunicorn em https://localhost
 docker compose exec api python manage.py test --settings=config.settings.test
 docker compose exec api python manage.py migrate
 docker compose exec api python manage.py createsuperuser
@@ -30,7 +30,7 @@ docker compose exec api python manage.py createsuperuser
 
 ### Camada de dados (frontend)
 
-`src/lib/api.ts` é o **único** wrapper de rede: `fetch` sobre a API REST, base `VITE_API_URL + /api` (vazio = mesma origem via nginx em prod). Injeta `Authorization: Bearer`, faz refresh de JWT single-flight no 401, emite o evento `pj-auth-change`. Tokens em `localStorage` (`pj-midia-access` / `pj-midia-refresh`). `authedImageUrl()` busca o blob autenticado da imagem de geração (privada, `<img src>` não manda header) e cacheia o object URL.
+`src/lib/api.ts` é o **único** wrapper de rede: `fetch` sobre a API REST, base `VITE_API_URL + /api` (vazio = mesma origem via Caddy em prod). Injeta `Authorization: Bearer`, faz refresh de JWT single-flight no 401, emite o evento `pj-auth-change`. Tokens em `localStorage` (`pj-midia-access` / `pj-midia-refresh`). `authedImageUrl()` busca o blob autenticado da imagem de geração (privada, `<img src>` não manda header) e cacheia o object URL.
 
 Stores que consomem a API: `generationStore.ts`, `productStore.ts`, `openFoodFacts.ts`, `BrandSettings.tsx`, `useAuth.ts`.
 
@@ -63,7 +63,7 @@ Tudo no Postgres via Django ORM, **ownership por `get_queryset().filter(user=req
 - `Product` — catálogo do usuário (`name`, `category`, `image`, `off_image_url`, `barcode`, `source`).
 - `UsageQuota` — 1 linha/usuário (`window_start`, `count`) para o rate limit.
 
-Storage: `MEDIA_ROOT` em disco. **Gerações são privadas** (servidas pela view autenticada `GenerationImageView`, só pro dono → 404 pra outro). `product-images`/`brand-logos` são públicas via `/media/` (dev: Django; prod: nginx). `django-cleanup` apaga o arquivo ao deletar a linha.
+Storage: `MEDIA_ROOT` em disco. **Gerações são privadas** (servidas pela view autenticada `GenerationImageView`, só pro dono → 404 pra outro). `product-images`/`brand-logos` são públicas via `/media/` (dev: Django; prod: Caddy). `django-cleanup` apaga o arquivo ao deletar a linha.
 
 ### Serializers (contrato com o frontend)
 
@@ -71,13 +71,13 @@ Serializers emitem **camelCase** (via `to_representation` / `source=`). `Generat
 
 ### Deploy / settings
 
-`backend/config/settings/{base,dev,prod,test}.py`. Prod: `DEBUG=False`, gunicorn + whitenoise (static), HSTS/cookies seguros, Sentry opcional (`SENTRY_DSN`), nginx reverse-proxy (`nginx.prod.conf`) servindo o SPA e fazendo proxy de `/api`,`/admin`,`/static` + `/media` do volume. Segredos só em `.env` (gitignored); ver `backend/.env.example`.
+`backend/config/settings/{base,dev,prod,test}.py`. Prod: `DEBUG=False`, gunicorn + whitenoise (static), HSTS/cookies seguros, Sentry opcional (`SENTRY_DSN`), Caddy (`Caddyfile`, estágio `production` do `Dockerfile` raiz) com TLS automático por `DOMAIN`, headers de segurança/CSP, servindo o SPA, proxy de `/api`,`/admin`,`/static` e `/media` do volume. Imagem do backend (`backend/Dockerfile`) já é de produção: usuário não-root, `collectstatic` no build, gunicorn `gthread`, `HEALTHCHECK` em `/api/health/` (middleware antes do redirect HTTPS e da checagem de Host). Migrações rodam no serviço one-shot `migrate` antes da `api`. CI (`.github/workflows/ci.yml`): front (tsc/lint/test/build), back (testes em Postgres via `TEST_DATABASE_URL`, `makemigrations --check`, `check --deploy`) e build das imagens + `caddy validate`. Segredos só em `.env` (gitignored); ver `backend/.env.example`.
 
 ### Pendências conhecidas
 
 - **Logo da marca não é injetado** na imagem (adiado): Stability i2i aceita 1 imagem só; exigiria compositing Pillow pós-geração. O front não envia mais `logoImage`.
 - Quota é consumida antes da chamada Stability e **devolvida** (`usage.refund`) se ela falhar.
-- Chamada à Stability é síncrona (gunicorn `gthread` 3×4, nginx `proxy_read_timeout 150s`; a view fecha a conexão do DB antes da espera). Fila assíncrona (Celery/RQ) continua pendente.
+- Chamada à Stability é síncrona (gunicorn `gthread` 3×4, Caddy `read_timeout 150s`; a view fecha a conexão do DB antes da espera). Fila assíncrona (Celery/RQ) continua pendente.
 - `@supabase/supabase-js` ficou órfão no `package.json`.
 
 # Diretrizes de Comportamento e Desenvolvimento (Claude Code)

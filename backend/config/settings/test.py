@@ -7,11 +7,9 @@ os.environ.setdefault("ACCOUNT_EMAIL_VERIFICATION", "none")
 
 from .base import *  # noqa: E402, F401, F403
 
+# CI roda contra Postgres (TEST_DATABASE_URL); local cai em SQLite em memória.
 DATABASES = {
-    "default": {
-        "ENGINE": "django.db.backends.sqlite3",
-        "NAME": ":memory:",
-    }
+    "default": env.db("TEST_DATABASE_URL", default="sqlite://:memory:"),  # noqa: F405
 }
 
 EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"

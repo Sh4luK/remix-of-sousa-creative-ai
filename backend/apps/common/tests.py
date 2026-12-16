@@ -91,3 +91,20 @@ class UploadEndpointsSanitizeTests(APITestCase):
         file = SimpleUploadedFile("logo.png", b"<svg onload=alert(1)>", content_type="image/png")
         resp = self.client.patch("/api/brand/", {"logo": file}, format="multipart")
         self.assertEqual(resp.status_code, 400)
+
+
+class HealthCheckTests(APITestCase):
+    def test_ok_without_auth_and_with_unknown_host(self):
+        resp = self.client.get("/api/health/", HTTP_HOST="container-internal")
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json(), {"status": "ok"})
+
+    @override_settings(SECURE_SSL_REDIRECT=True)
+    def test_not_redirected_to_https(self):
+        self.assertEqual(self.client.get("/api/health/").status_code, 200)
+
+    def test_db_down_returns_503(self):
+        from django.db import DatabaseError
+
+        with patch("apps.common.health.connection.ensure_connection", side_effect=DatabaseError):
+            self.assertEqual(self.client.get("/api/health/").status_code, 503)
