@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
-import { login, register, loginWithGoogle } from "@/lib/api";
+import { login, register, loginWithGoogle, resendVerificationEmail } from "@/lib/api";
 import { useAuth } from "@/hooks/useAuth";
 import logoImg from "@/assets/logo-comercial-sousa.png";
 import { Turnstile } from "@marsidev/react-turnstile";
@@ -56,6 +56,22 @@ export default function Login() {
       }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Falha na autenticação.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleResendVerification = async () => {
+    if (!email) {
+      toast.error("Informe seu e-mail no campo acima.");
+      return;
+    }
+    setBusy(true);
+    try {
+      await resendVerificationEmail(email);
+      toast.success("Se a conta existir e não estiver verificada, enviamos um novo link.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Falha ao reenviar o e-mail.");
     } finally {
       setBusy(false);
     }
@@ -132,6 +148,16 @@ export default function Login() {
               <LogIn className="h-5 w-5 mr-2" />
               {busy ? "Aguarde..." : mode === "signin" ? "Entrar" : "Criar conta"}
             </Button>
+            {mode === "signin" && (
+              <button
+                type="button"
+                onClick={handleResendVerification}
+                disabled={busy}
+                className="w-full text-sm text-slate-500 hover:text-slate-700 underline-offset-2 hover:underline"
+              >
+                Não recebeu o e-mail de verificação?
+              </button>
+            )}
           </form>
 
           <div className="flex items-center gap-3">

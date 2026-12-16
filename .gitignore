@@ -56,3 +56,7 @@ desktop.ini
 *.sln
 *.sw?
 *.swo
+
+# Uploads de usuários (MEDIA_ROOT)
+backend/media/
+backend/staticfiles/

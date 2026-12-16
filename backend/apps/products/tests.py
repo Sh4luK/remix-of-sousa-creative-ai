@@ -81,6 +81,15 @@ class ProductCrudTests(APITestCase):
         p = Product.objects.get(id=resp.data["id"])
         self.assertTrue(p.image.name.startswith("product-images/"))
 
+    def test_upload_rejects_invalid_category(self):
+        file = SimpleUploadedFile("p.png", _png_bytes(), content_type="image/png")
+        resp = self.client.post(UPLOAD, {"file": file, "category": "x" * 50}, format="multipart")
+        self.assertEqual(resp.status_code, 400)
+
+    def test_create_rejects_invalid_category(self):
+        resp = self.client.post(PRODUCTS, {"name": "X", "category": "nope"}, format="json")
+        self.assertEqual(resp.status_code, 400)
+
     def test_upload_rejects_non_image(self):
         file = SimpleUploadedFile("p.png", b"not an image", content_type="image/png")
         resp = self.client.post(UPLOAD, {"file": file}, format="multipart")

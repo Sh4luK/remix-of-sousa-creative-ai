@@ -1,10 +1,8 @@
 # --- Estágio Base (Desenvolvimento & Construção) ---
-FROM node:20-alpine AS base
+# Imagens oficiais via espelho ECR Public (sem rate limit/auth do Docker Hub).
+FROM public.ecr.aws/docker/library/node:20-alpine AS base
 
 WORKDIR /app
-
-# Instala dependências do sistema necessárias para compilar pacotes nativos se houver
-RUN apk add --no-cache libc6-compat
 
 # Copia arquivos de dependência primeiro para aproveitar cache do Docker
 COPY package*.json ./
@@ -34,15 +32,10 @@ ENV VITE_GOOGLE_CLIENT_ID=$VITE_GOOGLE_CLIENT_ID
 RUN npm run build
 
 
-# --- Estágio de Servidor de Produção (Nginx leve para SPA) ---
-FROM nginx:stable-alpine AS production
+# --- Estágio de Produção: Caddy (TLS automático + SPA + proxy da API). Ver Caddyfile. ---
+FROM public.ecr.aws/docker/library/caddy:2-alpine AS production
 
-# Copia a build estática gerada pelo Vite
-COPY --from=builder /app/dist /usr/share/nginx/html
+COPY Caddyfile /etc/caddy/Caddyfile
+COPY --from=builder /app/dist /srv
 
-# Copia a configuração customizada do Nginx para suportar SPA (Single Page Application)
-COPY nginx.conf /etc/nginx/conf.d/default.conf
-
-EXPOSE 80
-
-CMD ["nginx", "-g", "daemon off;"]
+EXPOSE 80 443 443/udp

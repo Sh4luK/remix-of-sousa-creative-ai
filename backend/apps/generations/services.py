@@ -1,9 +1,14 @@
 import base64
-import io
+import binascii
+from datetime import datetime
 
 import requests
 from django.conf import settings
-from PIL import Image, UnidentifiedImageError
+from django.utils.dateparse import parse_datetime
+
+from apps.common.images import MAX_UPLOAD_BYTES, InvalidImage, sanitize_image
+from apps.products.models import Product
+from apps.products.services import fetch_off_image
 
 NEGATIVE_PROMPT = (
     "blurry, low quality, distorted text, misspelled text, watermark, "
@@ -15,8 +20,6 @@ STABILITY_TIMEOUT = 120
 # Stability only accepts a fixed set of aspect ratios (no arbitrary pixel sizes).
 STABILITY_ASPECT_RATIOS = ["21:9", "16:9", "3:2", "5:4", "1:1", "4:5", "2:3", "9:16", "9:21"]
 
-ALLOWED_MIME = {"image/jpeg", "image/png", "image/webp"}
-
 
 class StabilityError(Exception):
     def __init__(self, message: str, status: int):
@@ -24,31 +27,65 @@ class StabilityError(Exception):
         self.status = status
 
 
-def _sniff_mime(data: bytes) -> str | None:
-    if len(data) >= 3 and data[0] == 0xFF and data[1] == 0xD8 and data[2] == 0xFF:
-        return "image/jpeg"
-    if len(data) >= 4 and data[:4] == b"\x89PNG":
-        return "image/png"
-    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
-        return "image/webp"
-    return None
-
-
 def decode_data_url_image(data_url: str) -> bytes:
-    """Validate a base64 data URL by magic bytes + Pillow, returning the raw bytes."""
-    if "," not in data_url:
+    """Decodifica um data URL base64 e devolve a imagem sanitizada (WebP, sem EXIF)."""
+    if not isinstance(data_url, str) or "," not in data_url:
         raise ValueError("Formato de data URL inválido.")
+    encoded = data_url.split(",", 1)[1]
+    # base64 infla 4/3; rejeita antes de alocar o decode.
+    if len(encoded) > MAX_UPLOAD_BYTES * 4 // 3 + 4:
+        raise ValueError(f"Imagem excede {MAX_UPLOAD_BYTES // (1024 * 1024)} MB.")
     try:
-        data = base64.b64decode(data_url.split(",", 1)[1], validate=True)
-    except Exception:
+        data = base64.b64decode(encoded, validate=True)
+    except (binascii.Error, ValueError):
         raise ValueError("Falha ao decodificar base64.")
-    if _sniff_mime(data) not in ALLOWED_MIME:
-        raise ValueError("Tipo de imagem inválido. Use JPEG, PNG ou WebP real.")
+    return sanitize_image(data)
+
+
+def parse_cursor(raw: str | None) -> tuple[datetime, int] | None:
+    """Cursor opaco "<createdAt ISO>|<id>". Desempate por id evita pular itens com o mesmo created_at."""
+    if not raw or "|" not in raw:
+        return None
+    created_raw, id_raw = raw.rsplit("|", 1)
     try:
-        Image.open(io.BytesIO(data)).verify()
-    except (UnidentifiedImageError, OSError):
-        raise ValueError("Arquivo não é uma imagem válida.")
-    return data
+        created_at = parse_datetime(created_raw)
+        pk = int(id_raw)
+    except (TypeError, ValueError):
+        return None
+    if created_at is None:
+        return None
+    return created_at, pk
+
+
+def resolve_base_image(user, *, data_url: str, product_id: int | None, off_image_url: str) -> bytes | None:
+    """Foto do produto para image-to-image, sanitizada. Precedência: upload base64 >
+    produto do catálogo do usuário > URL do Open Food Facts.
+
+    Upload inválido levanta ValueError (erro do usuário). Foto de catálogo/OFF que
+    falhar vira None: a geração segue em text-to-image, como antes.
+    """
+    if data_url:
+        return decode_data_url_image(data_url)
+
+    raw: bytes | None = None
+    if product_id is not None:
+        product = Product.objects.filter(user=user, pk=product_id).first()
+        if product is None:
+            raise ValueError("Produto não encontrado.")
+        if product.image:
+            with product.image.open("rb") as fh:
+                raw = fh.read()
+        elif product.off_image_url:
+            raw = fetch_off_image(product.off_image_url)
+    elif off_image_url:
+        raw = fetch_off_image(off_image_url)
+
+    if raw is None:
+        return None
+    try:
+        return sanitize_image(raw)
+    except InvalidImage:
+        return None
 
 
 def pick_aspect_ratio(width: int, height: int) -> str:

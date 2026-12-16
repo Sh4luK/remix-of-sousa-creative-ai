@@ -1,55 +1,116 @@
-import { useState, useEffect } from "react";
-import { Heart, Trash2, Download, Image as ImageIcon, Search } from "lucide-react";
+import { useState, useEffect, useRef } from "react";
+import { Heart, Trash2, Download, Image as ImageIcon, Search, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { getLibrary, toggleFavorite, deleteFromLibrary, type GeneratedImage } from "@/lib/generationStore";
+import {
+  getLibrary,
+  toggleFavorite,
+  deleteFromLibrary,
+  LIBRARY_PAGE_SIZE,
+  type GeneratedImage,
+} from "@/lib/generationStore";
 import { toast } from "sonner";
+
+const SEARCH_DEBOUNCE_MS = 300;
 
 export default function Library() {
   const [library, setLibrary] = useState<GeneratedImage[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [hasMore, setHasMore] = useState(false);
   const [search, setSearch] = useState("");
+  const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<"all" | "favorites">("all");
   const [selected, setSelected] = useState<GeneratedImage | null>(null);
-
-  const refresh = () => getLibrary().then(setLibrary);
+  // Descarta respostas de filtros antigos (troca rápida de filtro/busca).
+  const generation = useRef(0);
 
   useEffect(() => {
-    getLibrary()
-      .then(setLibrary)
-      .finally(() => setLoading(false));
-  }, []);
+    const timer = setTimeout(() => setQuery(search), SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [search]);
 
-  const filtered = library.filter((img) => {
-    if (filter === "favorites" && !img.favorite) return false;
-    if (search && !img.productName.toLowerCase().includes(search.toLowerCase())) return false;
-    return true;
-  });
+  useEffect(() => {
+    const current = ++generation.current;
+    setLoading(true);
+    getLibrary({ favorite: filter === "favorites", q: query })
+      .then((rows) => {
+        if (current !== generation.current) return;
+        setLibrary(rows);
+        setHasMore(rows.length === LIBRARY_PAGE_SIZE);
+      })
+      .catch(() => {
+        if (current !== generation.current) return;
+        setLibrary([]);
+        setHasMore(false);
+        toast.error("Não foi possível carregar a biblioteca.");
+      })
+      .finally(() => {
+        if (current === generation.current) setLoading(false);
+      });
+  }, [filter, query]);
+
+  const loadMore = async () => {
+    const last = library[library.length - 1];
+    if (!last || loadingMore) return;
+    const current = generation.current;
+    setLoadingMore(true);
+    try {
+      const rows = await getLibrary({ after: last, favorite: filter === "favorites", q: query });
+      if (current !== generation.current) return;
+      setLibrary((prev) => [...prev, ...rows]);
+      setHasMore(rows.length === LIBRARY_PAGE_SIZE);
+    } catch {
+      toast.error("Não foi possível carregar mais artes.");
+    } finally {
+      setLoadingMore(false);
+    }
+  };
 
   const handleToggleFav = async (id: string, next: boolean) => {
-    await toggleFavorite(id, next);
-    refresh();
+    const snapshot = library;
+    setLibrary((prev) =>
+      filter === "favorites" && !next
+        ? prev.filter((img) => img.id !== id)
+        : prev.map((img) => (img.id === id ? { ...img, favorite: next } : img)),
+    );
+    try {
+      await toggleFavorite(id, next);
+    } catch {
+      setLibrary(snapshot);
+      toast.error("Não foi possível atualizar o favorito.");
+    }
   };
 
   const handleDelete = async (id: string) => {
-    await deleteFromLibrary(id);
-    refresh();
+    const snapshot = library;
+    setLibrary((prev) => prev.filter((img) => img.id !== id));
     if (selected?.id === id) setSelected(null);
-    toast.success("Arte removida");
+    try {
+      await deleteFromLibrary(id);
+      toast.success("Arte removida");
+    } catch {
+      setLibrary(snapshot);
+      toast.error("Não foi possível remover a arte.");
+    }
   };
 
   const handleDownload = (img: GeneratedImage) => {
     const a = document.createElement("a");
     a.href = img.imageUrl;
-    a.download = `pjmidia-${img.productName.replace(/\s+/g, "-")}-${Date.now()}.png`;
+    a.download = `pjmidia-${img.productName.replace(/\s+/g, "-")}-${Date.now()}.webp`;
     a.click();
   };
+
+  const filtersActive = filter === "favorites" || query.trim() !== "";
 
   return (
     <div className="p-6 lg:p-8 max-w-7xl mx-auto">
       <div className="mb-6 animate-fade-up">
         <h1 className="text-2xl font-bold tracking-tight">Biblioteca de Artes</h1>
-        <p className="text-sm text-muted-foreground mt-1">{library.length} artes salvas</p>
+        <p className="text-sm text-muted-foreground mt-1">
+          {library.length}{hasMore ? "+" : ""} {filtersActive ? "artes encontradas" : "artes salvas"}
+        </p>
       </div>
 
       {/* Filters */}
@@ -79,17 +140,17 @@ export default function Library() {
             <div key={i} className="aspect-square rounded-xl bg-muted animate-pulse" />
           ))}
         </div>
-      ) : filtered.length === 0 ? (
+      ) : library.length === 0 ? (
         <div className="rounded-xl border-2 border-dashed border-border p-12 text-center animate-fade-up">
           <ImageIcon className="h-10 w-10 mx-auto text-muted-foreground/30 mb-4" />
           <p className="font-medium">Nenhuma arte encontrada</p>
           <p className="text-sm text-muted-foreground mt-1">
-            {library.length === 0 ? "Gere sua primeira arte para vê-la aqui" : "Tente outro filtro"}
+            {filtersActive ? "Tente outro filtro" : "Gere sua primeira arte para vê-la aqui"}
           </p>
         </div>
       ) : (
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4 animate-fade-up" style={{ animationDelay: "80ms" }}>
-          {filtered.map((img) => (
+          {library.map((img) => (
             <div
               key={img.id}
               className="group relative overflow-hidden rounded-xl border border-border bg-card transition-all duration-200 hover:shadow-lg cursor-pointer active:scale-[0.98]"
@@ -129,6 +190,15 @@ export default function Library() {
               </div>
             </div>
           ))}
+        </div>
+      )}
+
+      {!loading && hasMore && (
+        <div className="flex justify-center mt-6">
+          <Button variant="outline" onClick={loadMore} disabled={loadingMore}>
+            {loadingMore && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
+            Carregar mais
+          </Button>
         </div>
       )}
 

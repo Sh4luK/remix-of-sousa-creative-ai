@@ -70,10 +70,15 @@ async function refreshAccessToken(): Promise<boolean> {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ refresh }),
       });
-      if (!res.ok) return false;
+      if (!res.ok) {
+        // Refresh rotativo: outra aba pode ter rotacionado (e invalidado) o token
+        // que usamos. Se o storage já tem um refresh novo, a sessão segue válida.
+        const current = getRefreshToken();
+        return !!current && current !== refresh;
+      }
       const data = await res.json();
       if (!data.access) return false;
-      setTokens(data.access);
+      setTokens(data.access, data.refresh);
       return true;
     } catch {
       return false;
@@ -167,7 +172,7 @@ export async function register(
       auth: false,
     },
   );
-  // Com ACCOUNT_EMAIL_VERIFICATION='none' + JWT, o registro já retorna tokens.
+  // Com verificação obrigatória o registro não retorna tokens (só com 'none').
   if (data.access) {
     setTokens(data.access, data.refresh);
     emitAuthChange();
@@ -187,14 +192,25 @@ export async function loginWithGoogle(code: string): Promise<AuthUser> {
 }
 
 export async function logout(): Promise<void> {
-  try {
-    await request("/auth/logout/", { method: "POST" });
-  } catch {
-    // logout server-side é best-effort
+  const refresh = getRefreshToken();
+  if (refresh) {
+    try {
+      // Blacklist do refresh no servidor. auth: false evita um refresh inútil se o access expirou.
+      await request("/auth/logout/", { method: "POST", body: { refresh }, auth: false });
+    } catch {
+      // best-effort: o refresh expira sozinho em REFRESH_TOKEN_LIFETIME
+    }
   }
-  localStorage.removeItem(ACCESS_KEY);
-  localStorage.removeItem(REFRESH_KEY);
+  clearTokens();
   emitAuthChange();
+}
+
+export async function verifyEmail(key: string): Promise<void> {
+  await request("/auth/registration/verify-email/", { method: "POST", body: { key }, auth: false });
+}
+
+export async function resendVerificationEmail(email: string): Promise<void> {
+  await request("/auth/registration/resend-email/", { method: "POST", body: { email }, auth: false });
 }
 
 export function fetchCurrentUser(): Promise<AuthUser> {

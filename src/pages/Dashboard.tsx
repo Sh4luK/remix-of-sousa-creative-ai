@@ -28,7 +28,7 @@ export default function Dashboard() {
   const [library, setLibrary] = useState<GeneratedImage[]>([]);
 
   useEffect(() => {
-    getLibrary().then(setLibrary).catch(() => setLibrary([]));
+    getLibrary({ limit: 6 }).then(setLibrary).catch(() => setLibrary([]));
   }, []);
 
   const recentImages = library.slice(0, 6);

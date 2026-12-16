@@ -13,6 +13,9 @@ services:
       - ./backend/.env
     environment:
       - DJANGO_SETTINGS_MODULE=config.settings.dev
+    # A imagem roda gunicorn como usuário sem privilégios; em dev o bind mount precisa de escrita.
+    user: root
+    command: python manage.py runserver 0.0.0.0:8000
     dns:
       - 8.8.8.8
       - 8.8.4.4
@@ -38,12 +41,3 @@ services:
     stdin_open: true
     tty: true
 
-  # Simulação de produção com Nginx
-  web-prod:
-    build:
-      context: .
-      target: production
-    container_name: pj-midia-prod
-    ports:
-      - "3001:80"
-    restart: always

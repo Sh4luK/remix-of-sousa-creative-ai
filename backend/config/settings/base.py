@@ -27,6 +27,7 @@ DJANGO_APPS = [
 THIRD_PARTY_APPS = [
     "rest_framework",
     "rest_framework.authtoken",
+    "rest_framework_simplejwt.token_blacklist",
     "corsheaders",
     "allauth",
     "allauth.account",
@@ -38,6 +39,7 @@ THIRD_PARTY_APPS = [
 ]
 
 LOCAL_APPS = [
+    "apps.common",
     "apps.accounts",
     "apps.branding",
     "apps.products",
@@ -48,6 +50,7 @@ LOCAL_APPS = [
 INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS
 
 MIDDLEWARE = [
+    "apps.common.health.HealthCheckMiddleware",  # primeiro: sem redirect HTTPS nem checagem de Host
     "django.middleware.security.SecurityMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "corsheaders.middleware.CorsMiddleware",
@@ -97,13 +100,53 @@ USE_I18N = True
 USE_TZ = True
 
 STORAGES = {
+    # Privado: imagens geradas (servidas só pela view autenticada).
     "default": {
+        "BACKEND": "django.core.files.storage.FileSystemStorage",
+    },
+    # Público: imagens de produto e logos (ver apps.common.storage.public_storage).
+    "public": {
         "BACKEND": "django.core.files.storage.FileSystemStorage",
     },
     "staticfiles": {
         "BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage",
     },
 }
+
+# --- Cloudflare R2 (S3-compatível). Ligado quando R2_ACCOUNT_ID está definido. ---
+# Dois buckets: o privado nunca tem acesso público; o público é servido por R2_PUBLIC_DOMAIN.
+R2_ACCOUNT_ID = env("R2_ACCOUNT_ID", default="")
+USE_R2 = bool(R2_ACCOUNT_ID)
+if USE_R2:
+    _r2 = {
+        "endpoint_url": f"https://{R2_ACCOUNT_ID}.r2.cloudflarestorage.com",
+        "access_key": env("R2_ACCESS_KEY_ID"),
+        "secret_key": env("R2_SECRET_ACCESS_KEY"),
+        "region_name": "auto",
+        "signature_version": "s3v4",
+        "default_acl": None,  # R2 ignora ACLs; acesso é por bucket
+        "file_overwrite": True,  # nomes são UUID: evita um HEAD por upload
+        "object_parameters": {"CacheControl": "public, max-age=604800"},
+    }
+    STORAGES["default"] = {
+        "BACKEND": "storages.backends.s3.S3Storage",
+        "OPTIONS": {
+            **_r2,
+            "bucket_name": env("R2_PRIVATE_BUCKET"),
+            "querystring_auth": True,
+            "object_parameters": {"CacheControl": "private, max-age=86400"},
+        },
+    }
+    STORAGES["public"] = {
+        "BACKEND": "storages.backends.s3.S3Storage",
+        "OPTIONS": {
+            **_r2,
+            "bucket_name": env("R2_PUBLIC_BUCKET"),
+            "custom_domain": env("R2_PUBLIC_DOMAIN"),  # ex.: media.exemplo.com.br (sem https://)
+            "url_protocol": "https:",
+            "querystring_auth": False,
+        },
+    }
 
 STATIC_URL = "/static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
@@ -128,12 +171,24 @@ REST_FRAMEWORK = {
     "DEFAULT_PERMISSION_CLASSES": [
         "rest_framework.permissions.IsAuthenticated",
     ],
+    # Throttle só nas views que declaram throttle_classes (apps.accounts.views).
+    "DEFAULT_THROTTLE_RATES": {
+        "auth": env("THROTTLE_AUTH_RATE", default="10/min"),
+        "login_email": env("THROTTLE_LOGIN_EMAIL_RATE", default="10/hour"),
+        "token_refresh": env("THROTTLE_TOKEN_REFRESH_RATE", default="30/min"),
+    },
+    # Nº de proxies reversos confiáveis à frente do Django (nginx = 1). Sem isso,
+    # o IP do throttle seria o do nginx e todos os clientes dividiriam o mesmo balde.
+    "NUM_PROXIES": env.int("NUM_PROXIES", default=0),
 }
 
 # --- Simple JWT ---
 SIMPLE_JWT = {
-    "ACCESS_TOKEN_LIFETIME": timedelta(minutes=60),
+    "ACCESS_TOKEN_LIFETIME": timedelta(minutes=15),
     "REFRESH_TOKEN_LIFETIME": timedelta(days=7),
+    # Refresh rotativo + blacklist: logout e rotação invalidam o refresh anterior.
+    "ROTATE_REFRESH_TOKENS": True,
+    "BLACKLIST_AFTER_ROTATION": True,
     "AUTH_HEADER_TYPES": ("Bearer",),
 }
 
@@ -157,7 +212,21 @@ REST_AUTH = {
 ACCOUNT_LOGIN_METHODS = {"email"}
 ACCOUNT_SIGNUP_FIELDS = ["email*", "password1*", "password2*"]
 ACCOUNT_UNIQUE_EMAIL = True
-ACCOUNT_EMAIL_VERIFICATION = "none"  # set to "mandatory" when SMTP is configured
+ACCOUNT_EMAIL_VERIFICATION = env("ACCOUNT_EMAIL_VERIFICATION", default="mandatory")
+ACCOUNT_CONFIRM_EMAIL_ON_GET = False
+ACCOUNT_EMAIL_CONFIRMATION_EXPIRE_DAYS = 3
+ACCOUNT_ADAPTER = "apps.accounts.adapter.AccountAdapter"
+
+# URL pública do SPA (links de verificação de e-mail).
+FRONTEND_URL = env("FRONTEND_URL", default="http://localhost:5173")
+
+# --- E-mail (EMAIL_URL no formato django-environ: smtp+tls://user:senha@host:587) ---
+vars().update(env.email_url("EMAIL_URL", default="consolemail://"))
+DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL", default="PJ Mídia <no-reply@localhost>")
+
+# --- Uploads ---
+# Corpo não-arquivo (JSON com imagens base64 da geração). Alinhado ao nginx (15M).
+DATA_UPLOAD_MAX_MEMORY_SIZE = 15 * 1024 * 1024
 
 # --- Google OAuth (login social) ---
 # App configurado via env, sem depender de SocialApp no admin/DB.

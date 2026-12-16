@@ -8,6 +8,8 @@ from django.test import override_settings
 from PIL import Image
 from rest_framework.test import APITestCase
 
+from apps.usage.models import UsageQuota
+
 from .models import Generation
 
 User = get_user_model()
@@ -89,6 +91,26 @@ class GenerationCreateTests(APITestCase):
         self.assertEqual(self.client.post(GENERATIONS, {"prompt": "x"}, format="json").status_code, 429)
 
     @patch("apps.generations.services.requests.post")
+    def test_ai_failure_refunds_quota(self, mock_post):
+        mock_post.return_value = _stability_response(status_code=500)
+        self.assertEqual(self.client.post(GENERATIONS, {"prompt": "x"}, format="json").status_code, 500)
+        self.assertEqual(UsageQuota.objects.get(user=self.user).count, 0)
+
+    @patch("apps.generations.services.requests.post")
+    def test_invalid_fields_rejected_before_quota_and_ai(self, mock_post):
+        for body in (
+            {"prompt": "x", "productName": "a" * 161},
+            {"prompt": "x", "category": "inexistente"},
+            {"prompt": "x", "width": 0},
+            {"prompt": "x" * 10001},
+        ):
+            resp = self.client.post(GENERATIONS, body, format="json")
+            self.assertEqual(resp.status_code, 400, body)
+            self.assertIn("error", resp.data)
+        mock_post.assert_not_called()
+        self.assertFalse(UsageQuota.objects.filter(user=self.user, count__gt=0).exists())
+
+    @patch("apps.generations.services.requests.post")
     def test_stability_payment_required(self, mock_post):
         mock_post.return_value = _stability_response(status_code=402)
         self.assertEqual(self.client.post(GENERATIONS, {"prompt": "x"}, format="json").status_code, 402)
@@ -126,9 +148,28 @@ class GenerationListDetailTests(APITestCase):
     def test_cursor_pagination(self):
         a = self._make(self.user, product_name="A")
         b = self._make(self.user, product_name="B")
-        resp = self.client.get(GENERATIONS, {"cursor": b.created_at.isoformat()})
+        resp = self.client.get(GENERATIONS, {"cursor": f"{b.created_at.isoformat()}|{b.id}"})
         ids = [g["id"] for g in resp.data]
         self.assertEqual(ids, [str(a.id)])
+
+    def test_cursor_does_not_skip_same_timestamp(self):
+        gens = [self._make(self.user, product_name=str(i)) for i in range(3)]
+        same = gens[0].created_at
+        Generation.objects.filter(id__in=[g.id for g in gens]).update(created_at=same)
+        first = self.client.get(GENERATIONS, {"limit": 2}).data
+        last = first[-1]
+        rest = self.client.get(GENERATIONS, {"limit": 2, "cursor": f"{last['createdAt']}|{last['id']}"}).data
+        ids = [g["id"] for g in first + rest]
+        self.assertEqual(sorted(ids), sorted(str(g.id) for g in gens))
+        self.assertEqual(len(set(ids)), 3)
+
+    def test_filters_favorite_and_query(self):
+        self._make(self.user, product_name="Arroz", favorite=True)
+        self._make(self.user, product_name="Feijão")
+        favs = self.client.get(GENERATIONS, {"favorite": "1"}).data
+        self.assertEqual([g["productName"] for g in favs], ["Arroz"])
+        found = self.client.get(GENERATIONS, {"q": "feij"}).data
+        self.assertEqual([g["productName"] for g in found], ["Feijão"])
 
     def test_patch_favorite(self):
         gen = self._make(self.user)
@@ -154,3 +195,66 @@ class GenerationListDetailTests(APITestCase):
         self.assertEqual(self.client.get(url).status_code, 404)
         self.client.force_authenticate(None)
         self.assertEqual(self.client.get(url).status_code, 401)
+
+
+def _png_bytes() -> bytes:
+    buf = io.BytesIO()
+    Image.new("RGB", (4, 4), "red").save(buf, format="PNG")
+    return buf.getvalue()
+
+
+@override_settings(MEDIA_ROOT=_MEDIA, STABILITY_KEY="sk-test", STABILITY_MODEL="core", STABILITY_SD3_MODEL="sd3.5-large")
+class ServerSideProductImageTests(APITestCase):
+    def setUp(self):
+        from apps.products.models import Product
+
+        self.Product = Product
+        self.user = User.objects.create_user(username="u1", email="u1@example.com", password="pw")
+        self.other = User.objects.create_user(username="u2", email="u2@example.com", password="pw")
+        self.client.force_authenticate(self.user)
+
+    def _post(self, **extra):
+        return self.client.post(GENERATIONS, {"prompt": "x", **extra}, format="json")
+
+    @patch("apps.generations.services.requests.post")
+    def test_catalog_product_image_read_from_storage(self, mock_post):
+        from django.core.files.base import ContentFile
+
+        mock_post.return_value = _stability_response()
+        product = self.Product(user=self.user, name="Arroz")
+        product.image.save("p.png", ContentFile(_png_bytes()), save=True)
+        self.assertEqual(self._post(productId=product.id).status_code, 201)
+        self.assertTrue(mock_post.call_args.args[0].endswith("/generate/sd3"))
+
+    @patch("apps.generations.services.requests.post")
+    def test_other_users_product_rejected_without_ai_call(self, mock_post):
+        product = self.Product.objects.create(user=self.other, name="Dele")
+        resp = self._post(productId=product.id)
+        self.assertEqual(resp.status_code, 400)
+        mock_post.assert_not_called()
+
+    @patch("apps.products.services.requests.get")
+    @patch("apps.generations.services.requests.post")
+    def test_off_url_fetched_only_from_allowlisted_https_host(self, mock_post, mock_get):
+        mock_post.return_value = _stability_response()
+        for url in (
+            "http://images.openfoodfacts.org/a.jpg",
+            "https://169.254.169.254/latest/meta-data",
+            "https://images.openfoodfacts.org.evil.com/a.jpg",
+            "https://images.openfoodfacts.org:8443/a.jpg",
+        ):
+            self.assertEqual(self._post(offImageUrl=url).status_code, 201)
+        mock_get.assert_not_called()
+        # sem foto válida: text-to-image (core), não sd3
+        self.assertTrue(mock_post.call_args.args[0].endswith("/generate/core"))
+
+    @patch("apps.products.services.requests.get")
+    @patch("apps.generations.services.requests.post")
+    def test_off_url_used_for_img2img_without_redirects(self, mock_post, mock_get):
+        mock_post.return_value = _stability_response()
+        res = MagicMock(status_code=200)
+        res.raw.read.return_value = _png_bytes()
+        mock_get.return_value.__enter__.return_value = res
+        self.assertEqual(self._post(offImageUrl="https://images.openfoodfacts.org/p/1.jpg").status_code, 201)
+        self.assertFalse(mock_get.call_args.kwargs["allow_redirects"])
+        self.assertTrue(mock_post.call_args.args[0].endswith("/generate/sd3"))

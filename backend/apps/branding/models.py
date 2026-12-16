@@ -1,6 +1,8 @@
 from django.conf import settings
 from django.db import models
 
+from apps.common.storage import public_storage
+
 
 class Brand(models.Model):
     user = models.OneToOneField(
@@ -14,7 +16,7 @@ class Brand(models.Model):
     default_phrase = models.CharField(max_length=240, blank=True)
     button_text = models.CharField(max_length=60, blank=True)
     signature = models.CharField(max_length=160, blank=True)
-    logo = models.ImageField(upload_to="brand-logos/", null=True, blank=True)
+    logo = models.ImageField(upload_to="brand-logos/", null=True, blank=True, storage=public_storage)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:

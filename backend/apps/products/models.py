@@ -1,6 +1,8 @@
 from django.conf import settings
 from django.db import models
 
+from apps.common.storage import public_storage
+
 
 class Product(models.Model):
     SOURCE = [("user", "user"), ("openfoodfacts", "openfoodfacts")]
@@ -12,7 +14,7 @@ class Product(models.Model):
     )
     name = models.CharField(max_length=160)
     category = models.CharField(max_length=40, default="outros")
-    image = models.ImageField(upload_to="product-images/", null=True, blank=True)
+    image = models.ImageField(upload_to="product-images/", null=True, blank=True, storage=public_storage)
     off_image_url = models.URLField(blank=True)
     barcode = models.CharField(max_length=32, blank=True)
     source = models.CharField(max_length=16, choices=SOURCE, default="user")

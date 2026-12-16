@@ -21,15 +21,23 @@ async function resolveImage(item: GeneratedImage): Promise<GeneratedImage> {
   }
 }
 
-export async function getLibrary(cursorCreatedAt?: string, limit = 20): Promise<GeneratedImage[]> {
+export interface LibraryQuery {
+  after?: GeneratedImage; // último item da página anterior
+  favorite?: boolean;
+  q?: string;
+  limit?: number;
+}
+
+export const LIBRARY_PAGE_SIZE = 20;
+
+export async function getLibrary({ after, favorite, q, limit = LIBRARY_PAGE_SIZE }: LibraryQuery = {}): Promise<GeneratedImage[]> {
   const params = new URLSearchParams({ limit: String(limit) });
-  if (cursorCreatedAt) params.set("cursor", cursorCreatedAt);
-  try {
-    const rows = await api.get<GeneratedImage[]>(`/generations/?${params}`);
-    return Promise.all(rows.map(resolveImage));
-  } catch {
-    return [];
-  }
+  // Cursor composto (createdAt|id): desempata itens com o mesmo timestamp.
+  if (after) params.set("cursor", `${after.createdAt}|${after.id}`);
+  if (favorite) params.set("favorite", "1");
+  if (q?.trim()) params.set("q", q.trim());
+  const rows = await api.get<GeneratedImage[]>(`/generations/?${params}`);
+  return Promise.all(rows.map(resolveImage));
 }
 
 export async function toggleFavorite(id: string, next?: boolean): Promise<void> {
@@ -37,9 +45,5 @@ export async function toggleFavorite(id: string, next?: boolean): Promise<void> 
 }
 
 export async function deleteFromLibrary(id: string): Promise<void> {
-  try {
-    await api.del(`/generations/${id}/`);
-  } catch {
-    /* swallow — UI já removeu otimisticamente */
-  }
+  await api.del(`/generations/${id}/`);
 }

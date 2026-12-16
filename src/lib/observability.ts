@@ -17,7 +17,6 @@ export function initObservability() {
       replaysSessionSampleRate: 0.1,
       replaysOnErrorSampleRate: 1.0,
     });
-    console.log("Sentry observability initialized successfully.");
   }
 
   if (posthogKey) {
@@ -26,6 +25,5 @@ export function initObservability() {
       person_profiles: 'identified_only',
       capture_pageview: true,
     });
-    console.log("PostHog analytics initialized successfully.");
   }
 }

@@ -24,7 +24,7 @@ export interface GenerationInput {
   applyLogo?: boolean;
   applyPromoBand?: boolean;
   applyUrgency?: boolean;
-  productImageBase64?: string;
+  hasReferencePhoto?: boolean; // foto do produto enviada para image-to-image
   backgroundImageBase64?: string;
   brandName?: string; // Nome dinâmico do supermercado/comércio
 }
@@ -264,7 +264,7 @@ export function buildPrompt(input: GenerationInput): string {
 
   // ── Section 8: Image References ──
   const imgRefs: string[] = [];
-  if (input.productImageBase64) imgRefs.push("A reference photo of the real product is attached. Use it to accurately reproduce the product's appearance, packaging, colors, and branding in the generated image.");
+  if (input.hasReferencePhoto) imgRefs.push("A reference photo of the real product is attached. Use it to accurately reproduce the product's appearance, packaging, colors, and branding in the generated image.");
   if (input.backgroundImageBase64) imgRefs.push("A custom background photo is attached. Use it as the background environment for the composition instead of the described background style.");
   if (imgRefs.length > 0) {
     sections.push(imgRefs.join(" "));

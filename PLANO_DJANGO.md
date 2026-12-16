@@ -147,8 +147,8 @@ def consume(user) -> bool:
 | POST | `/api/products/upload-image/` | multipart `file` | `{id, displayUrl}` |
 | DELETE | `/api/products/<id>/` | — | 204 |
 | GET | `/api/products/search-off/?q=&limit=` | — | `OFFProduct[]` |
-| GET | `/api/generations/?cursor=&limit=` | — | `GeneratedImage[]` (cursor = `created_at`) |
-| POST | `/api/generations/` | `{prompt, width, height, productName, category, style, format, productImage?, logoImage?}` | `{imageUrl, generation}` |
+| GET | `/api/generations/?cursor=&limit=&favorite=&q=` | — | `GeneratedImage[]` (cursor = `<createdAt>\|<id>` do último item; `favorite=1`; `q` busca em productName) |
+| POST | `/api/generations/` | `{prompt, width, height, productName, category, style, format, productImage? \| productId? \| offImageUrl?}` (validado antes de gastar cota; erro 400 `{error}`) | `{imageUrl, generation}` |
 | PATCH | `/api/generations/<id>/` | `{favorite}` | `GeneratedImage` |
 | DELETE | `/api/generations/<id>/` | — | 204 |
 | GET | `/api/generations/<id>/image/` | (Bearer) | bytes webp (a `imageUrl`) |
@@ -185,7 +185,7 @@ def consume(user) -> bool:
   3. `services/stability.py`: text-to-image (`core`) vs image-to-image (`sd3.5-large`, `strength=0.55`); `aspect_ratio` pelo `width/height`; tratar 429/402/403 e header `finish-reason: CONTENT_FILTERED`.
   4. Salvar webp no `ImageField`; criar `Generation`; retornar `{imageUrl, generation}` (a `imageUrl` aponta pra `/api/generations/<id>/image/`).
   5. Logo: se não vier no body e houver `Brand.logo`, anexar.
-  - `GET` (cursor por `created_at`), `PATCH` (favorite), `DELETE`. View autenticada que **stream**a a imagem só pro dono.
+  - `GET` (cursor `(created_at, id)`), `PATCH` (favorite), `DELETE`. View autenticada que **stream**a a imagem só pro dono.
   - Testes com **Stability mockada** (sem gastar crédito).
 - **Aceite:** testes verdes; 1 chamada real gera, grava em disco, aparece no Admin e a imagem abre pela URL. Rate limit bloqueia na 11ª.
 
