@@ -10,6 +10,7 @@ import BrandSettings from "@/pages/BrandSettings";
 import SettingsPage from "@/pages/SettingsPage";
 import ProductCatalog from "@/pages/ProductCatalog";
 import Login from "@/pages/Login";
+import VerifyEmail from "@/pages/VerifyEmail";
 import NotFound from "./pages/NotFound.tsx";
 import { useAuth } from "@/hooks/useAuth";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
@@ -55,6 +56,14 @@ const App = () => (
         element={
           <ErrorBoundary>
             <Login />
+          </ErrorBoundary>
+        }
+      />
+      <Route
+        path="/verificar-email/:key"
+        element={
+          <ErrorBoundary>
+            <VerifyEmail />
           </ErrorBoundary>
         }
       />

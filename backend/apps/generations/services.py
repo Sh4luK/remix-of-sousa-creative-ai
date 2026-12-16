@@ -1,9 +1,10 @@
 import base64
-import io
+import binascii
 
 import requests
 from django.conf import settings
-from PIL import Image, UnidentifiedImageError
+
+from apps.common.images import MAX_UPLOAD_BYTES, sanitize_image
 
 NEGATIVE_PROMPT = (
     "blurry, low quality, distorted text, misspelled text, watermark, "
@@ -15,8 +16,6 @@ STABILITY_TIMEOUT = 120
 # Stability only accepts a fixed set of aspect ratios (no arbitrary pixel sizes).
 STABILITY_ASPECT_RATIOS = ["21:9", "16:9", "3:2", "5:4", "1:1", "4:5", "2:3", "9:16", "9:21"]
 
-ALLOWED_MIME = {"image/jpeg", "image/png", "image/webp"}
-
 
 class StabilityError(Exception):
     def __init__(self, message: str, status: int):
@@ -24,31 +23,19 @@ class StabilityError(Exception):
         self.status = status
 
 
-def _sniff_mime(data: bytes) -> str | None:
-    if len(data) >= 3 and data[0] == 0xFF and data[1] == 0xD8 and data[2] == 0xFF:
-        return "image/jpeg"
-    if len(data) >= 4 and data[:4] == b"\x89PNG":
-        return "image/png"
-    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
-        return "image/webp"
-    return None
-
-
 def decode_data_url_image(data_url: str) -> bytes:
-    """Validate a base64 data URL by magic bytes + Pillow, returning the raw bytes."""
-    if "," not in data_url:
+    """Decodifica um data URL base64 e devolve a imagem sanitizada (WebP, sem EXIF)."""
+    if not isinstance(data_url, str) or "," not in data_url:
         raise ValueError("Formato de data URL inválido.")
+    encoded = data_url.split(",", 1)[1]
+    # base64 infla 4/3; rejeita antes de alocar o decode.
+    if len(encoded) > MAX_UPLOAD_BYTES * 4 // 3 + 4:
+        raise ValueError(f"Imagem excede {MAX_UPLOAD_BYTES // (1024 * 1024)} MB.")
     try:
-        data = base64.b64decode(data_url.split(",", 1)[1], validate=True)
-    except Exception:
+        data = base64.b64decode(encoded, validate=True)
+    except (binascii.Error, ValueError):
         raise ValueError("Falha ao decodificar base64.")
-    if _sniff_mime(data) not in ALLOWED_MIME:
-        raise ValueError("Tipo de imagem inválido. Use JPEG, PNG ou WebP real.")
-    try:
-        Image.open(io.BytesIO(data)).verify()
-    except (UnidentifiedImageError, OSError):
-        raise ValueError("Arquivo não é uma imagem válida.")
-    return data
+    return sanitize_image(data)
 
 
 def pick_aspect_ratio(width: int, height: int) -> str:

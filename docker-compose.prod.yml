@@ -16,6 +16,8 @@ services:
       # Em deploy real com TLS na frente, ALLOWED_HOSTS/CORS/CSRF devem apontar
       # pro domínio público e SECURE_SSL_REDIRECT=True.
       - SECURE_SSL_REDIRECT=False
+      # 1 proxy (nginx) à frente: IP real do cliente vem do X-Forwarded-For (throttle).
+      - NUM_PROXIES=1
     volumes:
       - media:/app/media
     expose:
@@ -25,6 +27,7 @@ services:
       - 8.8.4.4
     command: >
       sh -c "python manage.py migrate --noinput &&
+             python manage.py createcachetable &&
              python manage.py collectstatic --noinput &&
              gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers 3 --timeout 120"
     restart: unless-stopped

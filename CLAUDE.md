@@ -40,6 +40,13 @@ Stores que consomem a API: `generationStore.ts`, `productStore.ts`, `openFoodFac
 
 Rotas: `/` Dashboard, `/nova-arte` NewGeneration, `/biblioteca` Library, `/presets` Presets, `/marca` BrandSettings, `/configuracoes` SettingsPage. Login/registro em `Login.tsx` (envia `turnstile_token`). Login com Google via `@react-oauth/google` (`useGoogleLogin`, flow `auth-code`) → `POST /api/auth/google/` (`GoogleLoginView`, dj-rest-auth `SocialLoginView` + `allauth.socialaccount.providers.google`) → `api.loginWithGoogle()`. Client ID em `VITE_GOOGLE_CLIENT_ID` (front) / `GOOGLE_OAUTH_CLIENT_ID` + `GOOGLE_OAUTH_CLIENT_SECRET` (back, via env — sem `SocialApp` no admin/DB). Sem client ID configurado, o botão mostra toast "não configurado" em vez de quebrar (`main.tsx` usa client ID placeholder pra não derrubar o `GoogleOAuthProvider`).
 
+Segurança de auth:
+- **Verificação de e-mail obrigatória** (`ACCOUNT_EMAIL_VERIFICATION=mandatory`; `none` só em dev/test). Registro não retorna tokens; e-mail aponta para `FRONTEND_URL/verificar-email/<key>` (`apps/accounts/adapter.py`) → página `VerifyEmail.tsx` → `POST /api/auth/registration/verify-email/`. Reenvio: `/registration/resend-email/`. Migração `accounts/0001` marcou como verificadas as contas anteriores.
+- **JWT**: access 15 min, refresh rotativo + `token_blacklist`. Logout envia `{refresh}` e o servidor o invalida. `api.ts` grava o refresh novo a cada refresh e tolera rotação feita por outra aba.
+- **Throttle** (`apps/accounts/views.py`, sobrescreve as rotas do dj-rest-auth em `config/urls.py`): `auth` por IP (login/registro/google/verify/resend), `login_email` por e-mail alvo, `token_refresh`. Prod: cache em DB (`createcachetable`) e `NUM_PROXIES=1` (IP real via X-Forwarded-For).
+- **Prod falha ao subir** sem `TURNSTILE_SECRET_KEY` real, sem `EMAIL_URL` SMTP, com verificação ≠ mandatory ou `FRONTEND_URL` sem https.
+- **Uploads** (produto, logo, imagens base64 da geração) passam por `apps/common/images.sanitize_image`: ≤ 8 MB, ≤ 16 MP (checado pelo cabeçalho), só JPEG/PNG/WebP, regravado em WebP sem EXIF, lado máx. 2048, nome UUID.
+
 ### Image generation flow
 
 1. `NewGeneration.tsx` — wizard de 3 passos (produto → preço → estilo). Monta `GenerationInput` e chama `buildPrompt()`.

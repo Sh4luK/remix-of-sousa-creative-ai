@@ -1,6 +1,28 @@
+from django.core.exceptions import ImproperlyConfigured
+
 from .base import *  # noqa: F401, F403
 
 DEBUG = False
+
+# --- Fail-fast: configuração insegura não sobe ---
+if not TURNSTILE_SECRET_KEY or TURNSTILE_SECRET_KEY.startswith(("0x_CHANGE_ME", "1x", "2x", "3x")):  # noqa: F405
+    raise ImproperlyConfigured("TURNSTILE_SECRET_KEY real é obrigatória em produção.")
+if ACCOUNT_EMAIL_VERIFICATION != "mandatory":  # noqa: F405
+    raise ImproperlyConfigured('ACCOUNT_EMAIL_VERIFICATION deve ser "mandatory" em produção.')
+if EMAIL_BACKEND.endswith(("console.EmailBackend", "locmem.EmailBackend", "dummy.EmailBackend")):  # noqa: F405
+    raise ImproperlyConfigured("EMAIL_URL (SMTP) é obrigatório em produção.")
+if not FRONTEND_URL.startswith("https://") and env.bool("SECURE_SSL_REDIRECT", default=True):  # noqa: F405
+    raise ImproperlyConfigured("FRONTEND_URL deve ser https em produção.")
+
+REST_FRAMEWORK["NUM_PROXIES"] = env.int("NUM_PROXIES", default=1)  # noqa: F405
+
+# Cache compartilhado entre workers do gunicorn (throttle). LocMem é por processo.
+CACHES = {
+    "default": {
+        "BACKEND": "django.core.cache.backends.db.DatabaseCache",
+        "LOCATION": "django_cache",
+    }
+}
 
 CORS_ALLOWED_ORIGINS = env.list("CORS_ALLOWED_ORIGINS", default=[])  # noqa: F405
 CSRF_TRUSTED_ORIGINS = env.list("CSRF_TRUSTED_ORIGINS", default=[])  # noqa: F405

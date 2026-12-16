@@ -1,8 +1,9 @@
-from PIL import Image, UnidentifiedImageError
 from rest_framework import generics, status
 from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
+
+from apps.common.images import InvalidImage, sanitize_upload
 
 from .models import Product
 from .serializers import ProductSerializer
@@ -46,15 +47,14 @@ class ProductUploadImageView(APIView):
             return Response({"error": "Arquivo obrigatório."}, status=status.HTTP_400_BAD_REQUEST)
 
         try:
-            Image.open(file).verify()
-            file.seek(0)
-        except (UnidentifiedImageError, OSError):
-            return Response({"error": "Arquivo não é uma imagem válida."}, status=status.HTTP_400_BAD_REQUEST)
+            image = sanitize_upload(file)
+        except InvalidImage as exc:
+            return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
         name = (request.data.get("name") or "").strip() or "Produto"
         category = request.data.get("category") or "outros"
         product = Product.objects.create(
-            user=request.user, name=name, category=category, image=file, source="user",
+            user=request.user, name=name, category=category, image=image, source="user",
         )
         data = ProductSerializer(product, context={"request": request}).data
         return Response({"id": product.id, "displayUrl": data["displayUrl"]}, status=status.HTTP_201_CREATED)
