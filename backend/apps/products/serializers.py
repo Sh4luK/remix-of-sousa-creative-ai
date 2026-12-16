@@ -1,5 +1,6 @@
 from rest_framework import serializers
 
+from .categories import CATEGORY_VALUES, DEFAULT_CATEGORY
 from .models import Product
 
 
@@ -7,6 +8,7 @@ class ProductSerializer(serializers.ModelSerializer):
     offImageUrl = serializers.CharField(source="off_image_url", required=False, allow_blank=True)
     displayUrl = serializers.SerializerMethodField()
     createdAt = serializers.DateTimeField(source="created_at", read_only=True)
+    category = serializers.ChoiceField(choices=CATEGORY_VALUES, default=DEFAULT_CATEGORY)
 
     class Meta:
         model = Product

@@ -56,7 +56,6 @@ export function useGeneration() {
     let brandSecondaryColor = "";
     let brandSignature = "";
     let brandName = "";
-    let brandLogoUrl = "";
 
     try {
       const brandRaw = localStorage.getItem("pj-midia-brand");
@@ -66,7 +65,6 @@ export function useGeneration() {
         brandSecondaryColor = brand.colors?.[1] ?? "";
         brandSignature = brand.signature ?? "";
         brandName = brand.name ?? "";
-        brandLogoUrl = brand.logoUrl ?? "";
       }
     } catch {
       // safe fallback if localStorage fails
@@ -117,24 +115,6 @@ export function useGeneration() {
 
       if (input.productImageBase64) {
         body.productImage = input.productImageBase64;
-      }
-
-      // Load logo URL if custom URL is configured
-      if (brandLogoUrl && !brandLogoUrl.startsWith("/logo-")) {
-        try {
-          const logoResp = await fetch(brandLogoUrl);
-          if (logoResp.ok) {
-            const logoBlob = await logoResp.blob();
-            body.logoImage = await new Promise<string>((resolve, reject) => {
-              const reader = new FileReader();
-              reader.onload = () => resolve(reader.result as string);
-              reader.onerror = () => reject(new Error("Erro ao ler blob do logo."));
-              reader.readAsDataURL(logoBlob);
-            });
-          }
-        } catch (logoErr) {
-          console.warn("Could not fetch remote logo, falling back to server side deduplication:", logoErr);
-        }
       }
 
       const data = await api.post<{ imageUrl: string; generation: GeneratedImage }>("/generations/", body);

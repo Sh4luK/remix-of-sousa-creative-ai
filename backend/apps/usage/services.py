@@ -1,6 +1,7 @@
 from datetime import timedelta
 
 from django.db import transaction
+from django.db.models import F
 from django.utils import timezone
 
 from .models import UsageQuota
@@ -21,3 +22,8 @@ def consume(user) -> bool:
         quota.count += 1
         quota.save(update_fields=["window_start", "count"])
         return True
+
+
+def refund(user) -> None:
+    """Devolve um slot consumido quando a geração falhou do lado da IA."""
+    UsageQuota.objects.filter(user=user, count__gt=0).update(count=F("count") - 1)

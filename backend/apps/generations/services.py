@@ -1,8 +1,10 @@
 import base64
 import binascii
+from datetime import datetime
 
 import requests
 from django.conf import settings
+from django.utils.dateparse import parse_datetime
 
 from apps.common.images import MAX_UPLOAD_BYTES, sanitize_image
 
@@ -36,6 +38,21 @@ def decode_data_url_image(data_url: str) -> bytes:
     except (binascii.Error, ValueError):
         raise ValueError("Falha ao decodificar base64.")
     return sanitize_image(data)
+
+
+def parse_cursor(raw: str | None) -> tuple[datetime, int] | None:
+    """Cursor opaco "<createdAt ISO>|<id>". Desempate por id evita pular itens com o mesmo created_at."""
+    if not raw or "|" not in raw:
+        return None
+    created_raw, id_raw = raw.rsplit("|", 1)
+    try:
+        created_at = parse_datetime(created_raw)
+        pk = int(id_raw)
+    except (TypeError, ValueError):
+        return None
+    if created_at is None:
+        return None
+    return created_at, pk
 
 
 def pick_aspect_ratio(width: int, height: int) -> str:

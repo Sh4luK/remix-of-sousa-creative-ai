@@ -5,6 +5,7 @@ from rest_framework.views import APIView
 
 from apps.common.images import InvalidImage, sanitize_upload
 
+from .categories import CATEGORY_VALUES, DEFAULT_CATEGORY
 from .models import Product
 from .serializers import ProductSerializer
 from .services import search_off
@@ -46,13 +47,16 @@ class ProductUploadImageView(APIView):
         if not file:
             return Response({"error": "Arquivo obrigatório."}, status=status.HTTP_400_BAD_REQUEST)
 
+        name = (request.data.get("name") or "").strip()[:160] or "Produto"
+        category = request.data.get("category") or DEFAULT_CATEGORY
+        if category not in CATEGORY_VALUES:
+            return Response({"error": "Categoria inválida."}, status=status.HTTP_400_BAD_REQUEST)
+
         try:
             image = sanitize_upload(file)
         except InvalidImage as exc:
             return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
-        name = (request.data.get("name") or "").strip() or "Produto"
-        category = request.data.get("category") or "outros"
         product = Product.objects.create(
             user=request.user, name=name, category=category, image=image, source="user",
         )

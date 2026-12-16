@@ -51,14 +51,14 @@ Segurança de auth:
 
 1. `NewGeneration.tsx` — wizard de 3 passos (produto → preço → estilo). Monta `GenerationInput` e chama `buildPrompt()`.
 2. `src/lib/promptEngine.ts` — transforma `GenerationInput` num prompt estruturado em inglês. **`buildPrompt()` roda no cliente** (não foi portado pro Python). Exporta também `PRESETS`, `FORMATS`, `STYLES`, `CATEGORIES`, `BACKGROUNDS`, `SEALS`.
-3. `useGeneration.ts` chama `api.post("/generations/", body)` com `prompt`, `width/height`, `productName/category/style/format` e, se houver, `productImage`/`logoImage` (base64).
+3. `useGeneration.ts` chama `api.post("/generations/", body)` com `prompt`, `width/height`, `productName/category/style/format` e, se houver, `productImage` (base64). O corpo é validado por `GenerationCreateSerializer` (tamanhos, categoria em `apps/products/categories.py`, espelho de `CATEGORIES`) **antes** de consumir cota.
 4. Backend `POST /api/generations/` (`backend/apps/generations/`): `IsAuthenticated` → `usage.consume()` (quota atômica 10/24h, `select_for_update`) → valida imagens por magic bytes + Pillow → `services.generate()` chama Stability (multipart; `aspect_ratio` derivado de width/height; trata 429/402/403 e `finish-reason: CONTENT_FILTERED`) → salva webp no `ImageField` → cria `Generation` → retorna `{imageUrl, generation}`. A `imageUrl` aponta para `/api/generations/<id>/image/`.
 5. `authedImageUrl()` busca o blob protegido e exibe.
 
 ### Data persistence
 
 Tudo no Postgres via Django ORM, **ownership por `get_queryset().filter(user=request.user)`** (sem RLS). Models em `backend/apps/*/models.py`:
-- `Generation` — colunas explícitas (`prompt`, `image`, `product_name`, `category`, `style`, `format`, `favorite`, `created_at`). Listagem paginada por **cursor** (`created_at`). `favorite` é coluna real (PATCH).
+- `Generation` — colunas explícitas (`prompt`, `image`, `product_name`, `category`, `style`, `format`, `favorite`, `created_at`). Listagem paginada por **cursor** composto `<createdAt>|<id>` (desempate por id), com filtros server-side `favorite=1` e `q`. `favorite` é coluna real (PATCH).
 - `Brand` — OneToOne com User (`name`, `slogan`, `colors`, `default_phrase`, `button_text`, `signature`, `logo`). Espelhado em `localStorage` (`pj-midia-brand`) só para o `buildPrompt()` injetar cores/assinatura no cliente.
 - `Product` — catálogo do usuário (`name`, `category`, `image`, `off_image_url`, `barcode`, `source`).
 - `UsageQuota` — 1 linha/usuário (`window_start`, `count`) para o rate limit.
@@ -75,8 +75,9 @@ Serializers emitem **camelCase** (via `to_representation` / `source=`). `Generat
 
 ### Pendências conhecidas
 
-- **Logo da marca não é injetado** na imagem (adiado): Stability i2i aceita 1 imagem só; exigiria compositing Pillow pós-geração. `views.py` ainda valida `logoImage` sem usar (validação morta).
-- Quota é consumida **antes** da chamada Stability → falha 5xx da IA gasta 1 slot (sem refund).
+- **Logo da marca não é injetado** na imagem (adiado): Stability i2i aceita 1 imagem só; exigiria compositing Pillow pós-geração. O front não envia mais `logoImage`.
+- Quota é consumida antes da chamada Stability e **devolvida** (`usage.refund`) se ela falhar.
+- Chamada à Stability é síncrona (gunicorn `gthread` 3×4, nginx `proxy_read_timeout 150s`; a view fecha a conexão do DB antes da espera). Fila assíncrona (Celery/RQ) continua pendente.
 - `@supabase/supabase-js` ficou órfão no `package.json`.
 
 # Diretrizes de Comportamento e Desenvolvimento (Claude Code)

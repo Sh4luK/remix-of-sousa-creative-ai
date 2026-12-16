@@ -8,6 +8,8 @@ from django.test import override_settings
 from PIL import Image
 from rest_framework.test import APITestCase
 
+from apps.usage.models import UsageQuota
+
 from .models import Generation
 
 User = get_user_model()
@@ -89,6 +91,26 @@ class GenerationCreateTests(APITestCase):
         self.assertEqual(self.client.post(GENERATIONS, {"prompt": "x"}, format="json").status_code, 429)
 
     @patch("apps.generations.services.requests.post")
+    def test_ai_failure_refunds_quota(self, mock_post):
+        mock_post.return_value = _stability_response(status_code=500)
+        self.assertEqual(self.client.post(GENERATIONS, {"prompt": "x"}, format="json").status_code, 500)
+        self.assertEqual(UsageQuota.objects.get(user=self.user).count, 0)
+
+    @patch("apps.generations.services.requests.post")
+    def test_invalid_fields_rejected_before_quota_and_ai(self, mock_post):
+        for body in (
+            {"prompt": "x", "productName": "a" * 161},
+            {"prompt": "x", "category": "inexistente"},
+            {"prompt": "x", "width": 0},
+            {"prompt": "x" * 10001},
+        ):
+            resp = self.client.post(GENERATIONS, body, format="json")
+            self.assertEqual(resp.status_code, 400, body)
+            self.assertIn("error", resp.data)
+        mock_post.assert_not_called()
+        self.assertFalse(UsageQuota.objects.filter(user=self.user, count__gt=0).exists())
+
+    @patch("apps.generations.services.requests.post")
     def test_stability_payment_required(self, mock_post):
         mock_post.return_value = _stability_response(status_code=402)
         self.assertEqual(self.client.post(GENERATIONS, {"prompt": "x"}, format="json").status_code, 402)
@@ -126,9 +148,28 @@ class GenerationListDetailTests(APITestCase):
     def test_cursor_pagination(self):
         a = self._make(self.user, product_name="A")
         b = self._make(self.user, product_name="B")
-        resp = self.client.get(GENERATIONS, {"cursor": b.created_at.isoformat()})
+        resp = self.client.get(GENERATIONS, {"cursor": f"{b.created_at.isoformat()}|{b.id}"})
         ids = [g["id"] for g in resp.data]
         self.assertEqual(ids, [str(a.id)])
+
+    def test_cursor_does_not_skip_same_timestamp(self):
+        gens = [self._make(self.user, product_name=str(i)) for i in range(3)]
+        same = gens[0].created_at
+        Generation.objects.filter(id__in=[g.id for g in gens]).update(created_at=same)
+        first = self.client.get(GENERATIONS, {"limit": 2}).data
+        last = first[-1]
+        rest = self.client.get(GENERATIONS, {"limit": 2, "cursor": f"{last['createdAt']}|{last['id']}"}).data
+        ids = [g["id"] for g in first + rest]
+        self.assertEqual(sorted(ids), sorted(str(g.id) for g in gens))
+        self.assertEqual(len(set(ids)), 3)
+
+    def test_filters_favorite_and_query(self):
+        self._make(self.user, product_name="Arroz", favorite=True)
+        self._make(self.user, product_name="Feijão")
+        favs = self.client.get(GENERATIONS, {"favorite": "1"}).data
+        self.assertEqual([g["productName"] for g in favs], ["Arroz"])
+        found = self.client.get(GENERATIONS, {"q": "feij"}).data
+        self.assertEqual([g["productName"] for g in found], ["Feijão"])
 
     def test_patch_favorite(self):
         gen = self._make(self.user)

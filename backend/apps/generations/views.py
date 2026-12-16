@@ -1,9 +1,10 @@
 from uuid import uuid4
 
 from django.core.files.base import ContentFile
+from django.db import connection
+from django.db.models import Q
 from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404
-from django.utils.dateparse import parse_datetime
 from rest_framework import generics, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -11,45 +12,49 @@ from rest_framework.views import APIView
 from apps.usage import services as usage
 from . import services
 from .models import Generation
-from .serializers import GenerationSerializer
+from .serializers import GenerationCreateSerializer, GenerationSerializer
+
+
+def _first_error(errors) -> str:
+    """Achata erros do DRF para o formato {"error": "msg"} do contrato."""
+    value = next(iter(errors.values()))
+    return str(value[0] if isinstance(value, list) else value)
 
 
 class GenerationListCreateView(generics.ListCreateAPIView):
     serializer_class = GenerationSerializer
 
     def get_queryset(self):
-        qs = Generation.objects.filter(user=self.request.user).order_by("-created_at")
-        cursor = self.request.query_params.get("cursor")
+        params = self.request.query_params
+        qs = Generation.objects.filter(user=self.request.user).order_by("-created_at", "-id")
+        if params.get("favorite") in ("1", "true"):
+            qs = qs.filter(favorite=True)
+        query = params.get("q", "").strip()
+        if query:
+            qs = qs.filter(product_name__icontains=query)
+        cursor = services.parse_cursor(params.get("cursor"))
         if cursor:
-            parsed = parse_datetime(cursor)
-            if parsed:
-                qs = qs.filter(created_at__lt=parsed)
+            created_at, pk = cursor
+            qs = qs.filter(Q(created_at__lt=created_at) | Q(created_at=created_at, id__lt=pk))
         try:
-            limit = int(self.request.query_params.get("limit", 20))
+            limit = int(params.get("limit", 20))
         except (TypeError, ValueError):
             limit = 20
         return qs[: max(1, min(limit, 50))]
 
     def create(self, request, *args, **kwargs):
-        prompt = (request.data.get("prompt") or "").strip()
-        if not prompt:
-            return Response({"error": "Prompt é obrigatório."}, status=status.HTTP_400_BAD_REQUEST)
+        payload = GenerationCreateSerializer(data=request.data)
+        if not payload.is_valid():
+            return Response({"error": _first_error(payload.errors)}, status=status.HTTP_400_BAD_REQUEST)
+        data = payload.validated_data
 
-        # Validate inputs (cheap) before spending a quota slot.
+        # Validações baratas antes de gastar cota.
         base_image = None
-        try:
-            if request.data.get("productImage"):
-                base_image = services.decode_data_url_image(request.data["productImage"])
-            if request.data.get("logoImage"):
-                services.decode_data_url_image(request.data["logoImage"])
-        except ValueError as exc:
-            return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
-
-        try:
-            width = int(request.data.get("width") or 1024)
-            height = int(request.data.get("height") or 1024)
-        except (TypeError, ValueError):
-            width = height = 1024
+        if data["productImage"]:
+            try:
+                base_image = services.decode_data_url_image(data["productImage"])
+            except ValueError as exc:
+                return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
         if not usage.consume(request.user):
             return Response(
@@ -57,23 +62,31 @@ class GenerationListCreateView(generics.ListCreateAPIView):
                 status=status.HTTP_429_TOO_MANY_REQUESTS,
             )
 
+        # A chamada à IA leva até STABILITY_TIMEOUT: não segura conexão do pool do Postgres
+        # durante a espera (o Django reconecta na próxima query).
+        if not connection.in_atomic_block:
+            connection.close()
+
         try:
-            image_bytes = services.generate(prompt, width=width, height=height, base_image=base_image)
+            image_bytes = services.generate(
+                data["prompt"], width=data["width"], height=data["height"], base_image=base_image,
+            )
         except services.StabilityError as exc:
+            usage.refund(request.user)
             return Response({"error": str(exc)}, status=exc.status)
 
-        gen = Generation.objects.create(
+        gen = Generation(
             user=request.user,
-            prompt=prompt,
-            product_name=request.data.get("productName") or "",
-            category=request.data.get("category") or "",
-            style=request.data.get("style") or "",
-            format=request.data.get("format") or "",
+            prompt=data["prompt"],
+            product_name=data["productName"],
+            category=data["category"],
+            style=data["style"],
+            format=data["format"],
         )
         gen.image.save(f"{uuid4().hex}.webp", ContentFile(image_bytes), save=True)
 
-        data = self.get_serializer(gen).data
-        return Response({"imageUrl": data["imageUrl"], "generation": data}, status=status.HTTP_201_CREATED)
+        out = self.get_serializer(gen).data
+        return Response({"imageUrl": out["imageUrl"], "generation": out}, status=status.HTTP_201_CREATED)
 
 
 class GenerationDetailView(generics.UpdateAPIView, generics.DestroyAPIView):
